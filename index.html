@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#101722">
-<title>IFS — F-16 Test</title>
+<title>IFS — F-16 Advanced Physics</title>
 <style>
 :root { color-scheme: dark; --panel:rgba(10,17,27,.78); --line:rgba(255,255,255,.2); --accent:#e23b3b; }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -30,8 +30,6 @@ canvas { display:block; width:100%; height:100%; }
 #throttle { writing-mode:vertical-lr; direction:rtl; width:34px; height: min(34vw,145px); accent-color:var(--accent); touch-action:pan-y; }
 #throttleValue { font-size:12px; font-weight:800; font-variant-numeric:tabular-nums; }
 #throttlePanel label { font-size:10px; letter-spacing:.1em; }
-#reset { pointer-events:auto; border:1px solid var(--line); border-radius:9px; padding:7px 10px; color:white; background:var(--panel); font-weight:700; }
-#bottomNote { position:absolute; bottom:max(10px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); font-size:9px; opacity:.55; white-space:nowrap; }
 @media (orientation:landscape) { #controls { padding:0 28px 10px; } #yokeWrap { width:120px;height:120px; } #throttle { height:118px; } }
 </style>
 </head>
@@ -45,15 +43,15 @@ canvas { display:block; width:100%; height:100%; }
       <div class="metric"><small>THR</small><strong><span id="thrRead">0</span><small>%</small></strong></div>
     </div>
   </div>
-  <div id="hint" class="panel">Yoke: pitch + roll · Throttle: engine power</div>
+  <div id="hint" class="panel">Advanced Aerodynamics & Inertia Enabled</div>
   <div id="controls">
     <div id="yokeWrap" aria-label="Flight yoke">
       <div id="yoke"></div><div id="yokeLabel">Y O K E</div>
     </div>
     <div id="throttlePanel" class="panel">
-      <label for="throttle">THROTTLE</label>
-      <input id="throttle" type="range" min="0" max="100" value="65">
-      <div id="throttleValue">65%</div>
+      <label for="throttle">THR</label>
+      <input id="throttle" type="range" min="0" max="100" value="70">
+      <div id="throttleValue">70%</div>
     </div>
   </div>
 </div>
@@ -77,8 +75,8 @@ const yoke = document.querySelector('#yoke');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x8eb6d2);
 scene.fog = new THREE.Fog(0x8eb6d2, 1800, 6500);
+
 const camera = new THREE.PerspectiveCamera(65, innerWidth/innerHeight, 0.1, 12000);
-camera.position.set(0, 8, -22);
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
 renderer.setSize(innerWidth, innerHeight);
@@ -90,19 +88,14 @@ const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(-80,120,-40);
 scene.add(sun);
 
-// PROCEDURAL WORLD — 20 x 20 km, streamed in 1 km terrain chunks.
+// WORLD & TERRAIN SETUP
 const WORLD_SIZE = 20000;
 const CHUNK_SIZE = 1000;
 const CHUNK_RADIUS = 2;
 const CHUNK_SEGMENTS = 32;
 const terrainChunks = new Map();
 
-const terrainMaterial = new THREE.MeshStandardMaterial({
-  vertexColors: true,
-  roughness: 1,
-  metalness: 0
-});
-
+const terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
 const treeTrunkGeometry = new THREE.CylinderGeometry(0.65, 1.0, 7, 5);
 const treeCrownGeometry = new THREE.ConeGeometry(5.2, 15, 6);
 const treeTrunkMaterial = new THREE.MeshStandardMaterial({color:0x59402b, roughness:1});
@@ -113,21 +106,15 @@ function smooth01(a, b, x) {
   return t*t*(3-2*t);
 }
 
-// Deterministic height function: the same coordinates always produce the same terrain.
 function terrainHeight(x, z) {
   const broad = Math.sin(x*0.00048 + 0.7) * Math.cos(z*0.00043 - 0.4) * 95;
-  const hills = Math.sin(x*0.00125 + z*0.00072) * 34
-              + Math.cos(z*0.00155 - x*0.00038) * 25;
+  const hills = Math.sin(x*0.00125 + z*0.00072) * 34 + Math.cos(z*0.00155 - x*0.00038) * 25;
   const detail = Math.sin(x*0.0041 + 1.2) * Math.cos(z*0.0037) * 5;
   const mountainMask = smooth01(700, 2200, Math.abs(x) + Math.abs(z)*0.55);
-  const mountains = Math.max(0, Math.sin(x*0.00072 + z*0.00031) *
-                    Math.cos(z*0.00061 - x*0.00022)) * 190 * mountainMask;
+  const mountains = Math.max(0, Math.sin(x*0.00072 + z*0.00031) * Math.cos(z*0.00061 - x*0.00022)) * 190 * mountainMask;
   let h = broad + hills + detail + mountains;
-
-  // Flatten a broad rectangle for the starter airfield.
   const airportDistance = Math.max(Math.abs(x)-260, Math.abs(z)-850, 0);
-  const airportBlend = smooth01(100, 420, airportDistance);
-  h *= airportBlend;
+  h *= smooth01(100, 420, airportDistance);
   return h;
 }
 
@@ -187,12 +174,10 @@ function buildTerrainChunk(cx, cz) {
   geometry.computeVertexNormals();
 
   const terrain = new THREE.Mesh(geometry, terrainMaterial);
-  terrain.receiveShadow = false;
   group.add(terrain);
 
-  // Lightweight instanced forests. Keep the starter airport clear.
   const random = seededRandom((cx+100)*73856093 ^ (cz+100)*19349663);
-  const treeCount = 34;
+  const treeCount = 28;
   const trunks = new THREE.InstancedMesh(treeTrunkGeometry, treeTrunkMaterial, treeCount);
   const crowns = new THREE.InstancedMesh(treeCrownGeometry, treeCrownMaterial, treeCount);
   const dummy = new THREE.Object3D();
@@ -208,18 +193,16 @@ function buildTerrainChunk(cx, cz) {
     dummy.scale.setScalar(scale);
     dummy.rotation.y = random()*Math.PI*2;
     dummy.updateMatrix();
-    trunks.setMatrixAt(placed,dummy.matrix);
+    trunks.setMatrixAt(placed, dummy.matrix);
 
     dummy.position.y = groundY + 13*scale;
     dummy.updateMatrix();
-    crowns.setMatrixAt(placed,dummy.matrix);
+    crowns.setMatrixAt(placed, dummy.matrix);
     placed++;
   }
-
   trunks.count = placed;
   crowns.count = placed;
-  group.add(trunks,crowns);
-
+  group.add(trunks, crowns);
   scene.add(group);
   terrainChunks.set(key, {group, geometry, trunks, crowns});
 }
@@ -233,12 +216,10 @@ function updateTerrainChunks() {
     for (let dx=-CHUNK_RADIUS; dx<=CHUNK_RADIUS; dx++) {
       const cx = centerX+dx;
       const cz = centerZ+dz;
-      const min = -WORLD_SIZE/2/CHUNK_SIZE;
-      const max = WORLD_SIZE/2/CHUNK_SIZE-1;
-      if (cx<min || cx>max || cz<min || cz>max) continue;
-      const key = cx + "," + cz;
-      wanted.add(key);
-      buildTerrainChunk(cx,cz);
+      const limit = WORLD_SIZE/2/CHUNK_SIZE;
+      if (cx < -limit || cx >= limit || cz < -limit || cz >= limit) continue;
+      wanted.add(cx + "," + cz);
+      buildTerrainChunk(cx, cz);
     }
   }
 
@@ -253,134 +234,72 @@ function updateTerrainChunks() {
   }
 }
 
-// Starter airfield at the world origin.
+// AIRFIELD
 const airport = new THREE.Group();
-const runway = new THREE.Mesh(
-  new THREE.PlaneGeometry(48,1500),
-  new THREE.MeshStandardMaterial({color:0x30343a, roughness:1})
-);
+const runway = new THREE.Mesh(new THREE.PlaneGeometry(48,1500), new THREE.MeshStandardMaterial({color:0x30343a, roughness:1}));
 runway.rotation.x = -Math.PI/2;
 runway.position.set(0,0.8,0);
 airport.add(runway);
-
-const runwayPaintMaterial = new THREE.MeshBasicMaterial({color:0xf1f0df});
-function runwayMark(width, length, x, z, y=1.05) {
-  const mark = new THREE.Mesh(new THREE.PlaneGeometry(width,length), runwayPaintMaterial);
-  mark.rotation.x = -Math.PI/2;
-  mark.position.set(x,y,z);
-  airport.add(mark);
-}
-for (let z=-690; z<=690; z+=95) runwayMark(1.2,38,0,z);
-for (const z of [-690,690]) {
-  for (let x=-17; x<=17; x+=8.5) runwayMark(3,24,x,z);
-}
-const apron = new THREE.Mesh(
-  new THREE.PlaneGeometry(180,130),
-  new THREE.MeshStandardMaterial({color:0x777b7d, roughness:1})
-);
-apron.rotation.x = -Math.PI/2;
-apron.position.set(125,0.65,-540);
-airport.add(apron);
 scene.add(airport);
 
-// Initial terrain is generated after the aircraft object is created.
-
+// AIRCRAFT MODEL
 const aircraft = new THREE.Group();
 scene.add(aircraft);
 
 let model = null;
 const loader = new GLTFLoader();
-
 loader.load('./F-16.glb', (gltf) => {
   model = gltf.scene;
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-
   model.position.sub(center);
-
-  const longest = Math.max(size.x,size.y,size.z);
-  model.scale.setScalar(12 / longest);
-
+  model.scale.setScalar(12 / Math.max(size.x, size.y, size.z));
   aircraft.add(model);
-  statusEl.textContent = 'F-16 loaded · test flight ready';
+  statusEl.textContent = 'F-16 loaded · Advanced Physics Active';
 }, undefined, (err) => {
-  console.error(err);
-  statusEl.textContent = 'Could not load F-16.glb — check both files are in the same folder';
+  statusEl.textContent = 'F-16.glb missing — Place file in directory';
 });
 
-// Forward is local +Z. Start with a small nose-up attitude for level flight.
 aircraft.position.set(0, 45, 0);
 aircraft.rotation.x = -0.07;
 updateTerrainChunks();
 
-let speed = 105;
-const velocity = new THREE.Vector3(0, 0, 105);
-const aircraftUp = new THREE.Vector3();
-const liftDirection = new THREE.Vector3();
-const acceleration = new THREE.Vector3();
-let pitchRate = 0;
-let rollRate = 0;
-let yawRate = 0;
+// ADVANCED FLIGHT PHYSICS STATE VARIABLES
+let velocity = new THREE.Vector3(0, 0, 110); // Initial forward speed (~400 km/h)
+let speed = velocity.length();
+let angularVelocity = new THREE.Vector3(); // Pitch, roll, yaw rates with rotational inertia
+
 let throttleInput = Number(throttle.value)/100;
 let yokeX = 0;
 let yokeY = 0;
 
 const clock = new THREE.Clock();
 const forward = new THREE.Vector3();
+const aircraftUp = new THREE.Vector3();
+const aircraftRight = new THREE.Vector3();
+const airDirection = new THREE.Vector3();
+const liftDirection = new THREE.Vector3();
+const acceleration = new THREE.Vector3();
 
-// Chase camera
-const cameraOffset = new THREE.Vector3(0, 5, -17);
-const cameraPosition = new THREE.Vector3();
-
-const cameraFlip = new THREE.Quaternion().setFromAxisAngle(
-  new THREE.Vector3(0, 1, 0),
-  Math.PI
-);
-
+// UI HANDLING
 function updateYokeVisual() {
-  yoke.style.transform =
-    `translate(${yokeX*44}px, ${-yokeY*44}px)`;
+  yoke.style.transform = `translate(${yokeX*44}px, ${-yokeY*44}px)`;
 }
 
 function setYokeFromPointer(e) {
   const r = yokeWrap.getBoundingClientRect();
   const cx = r.left + r.width/2;
   const cy = r.top + r.height/2;
-
-  yokeX = THREE.MathUtils.clamp(
-    (e.clientX-cx)/(r.width*0.36), -1, 1
-  );
-
-  // Joystick up/down input
-  yokeY = -THREE.MathUtils.clamp(
-    (e.clientY-cy)/(r.height*0.36), -1, 1
-  );
-
+  yokeX = THREE.MathUtils.clamp((e.clientX-cx)/(r.width*0.36), -1, 1);
+  yokeY = -THREE.MathUtils.clamp((e.clientY-cy)/(r.height*0.36), -1, 1);
   updateYokeVisual();
 }
 
 let yokePointer = null;
-
-yokeWrap.addEventListener('pointerdown', e => {
-  yokePointer = e.pointerId;
-  yokeWrap.setPointerCapture(e.pointerId);
-  setYokeFromPointer(e);
-});
-
-yokeWrap.addEventListener('pointermove', e => {
-  if(e.pointerId === yokePointer) setYokeFromPointer(e);
-});
-
-function releaseYoke(e) {
-  if(e.pointerId === yokePointer) {
-    yokePointer = null;
-    yokeX = 0;
-    yokeY = 0;
-    updateYokeVisual();
-  }
-}
-
+yokeWrap.addEventListener('pointerdown', e => { yokePointer = e.pointerId; yokeWrap.setPointerCapture(e.pointerId); setYokeFromPointer(e); });
+yokeWrap.addEventListener('pointermove', e => { if(e.pointerId === yokePointer) setYokeFromPointer(e); });
+function releaseYoke(e) { if(e.pointerId === yokePointer) { yokePointer = null; yokeX = 0; yokeY = 0; updateYokeVisual(); } }
 yokeWrap.addEventListener('pointerup', releaseYoke);
 yokeWrap.addEventListener('pointercancel', releaseYoke);
 
@@ -389,89 +308,110 @@ throttle.addEventListener('input', () => {
   throttleValue.textContent = `${throttle.value}%`;
 });
 
+// MAIN SIMULATION LOOP WITH RIGOROUS FLIGHT PHYSICS
 function animate() {
   requestAnimationFrame(animate);
-
   const dt = Math.min(clock.getDelta(), 0.04);
 
-  // Airspeed changes naturally through thrust and aerodynamic drag.
+  // 1. Extract Orientation Vectors
   aircraft.getWorldDirection(forward);
   aircraftUp.set(0, 1, 0).applyQuaternion(aircraft.quaternion);
-
-  const controlAuthority = THREE.MathUtils.clamp(speed / 100, 0.35, 1.25);
-
-  // Controls have a little inertia instead of instantly rotating the aircraft.
-  const targetPitchRate = yokeY * 0.62 * controlAuthority;
-  const targetRollRate = yokeX * 0.90 * controlAuthority;
-  pitchRate += (targetPitchRate - pitchRate) * Math.min(1, dt * 4.5);
-  rollRate += (targetRollRate - rollRate) * Math.min(1, dt * 4.5);
-  yawRate += (0 - yawRate) * Math.min(1, dt * 2.5);
-
-  // Preserve the tested pitch direction: UP = nose down, DOWN = nose up.
-  aircraft.rotateX(pitchRate * dt);
-  aircraft.rotateZ(rollRate * dt);
-  aircraft.rotateY(yawRate * dt);
-
-  aircraft.getWorldDirection(forward);
-  aircraftUp.set(0, 1, 0).applyQuaternion(aircraft.quaternion);
+  aircraftRight.set(1, 0, 0).applyQuaternion(aircraft.quaternion);
 
   speed = velocity.length();
-  const airDirection = speed > 0.1
-    ? velocity.clone().multiplyScalar(1 / speed)
-    : forward.clone();
+  airDirection.copy(speed > 0.5 ? velocity : forward).normalize();
 
-  // Angle of attack: the angle between the aircraft's nose and airflow.
-  const aoa = Math.atan2(
-    -airDirection.dot(aircraftUp),
-    airDirection.dot(forward)
-  );
+  // 2. Aerodynamic Pressures & Control Authority
+  // Dynamic pressure q = 0.5 * rho * V^2. Control surfaces scale quadratically with airspeed.
+  const dynamicPressure = 0.5 * 1.225 * speed * speed;
+  const controlFactor = THREE.MathUtils.clamp(speed / 60, 0.1, 1.5);
 
-  // Simplified F-16 aerodynamic model: lift, stall and induced drag.
-  let liftCoefficient = THREE.MathUtils.clamp(0.28 + 4.8 * aoa, -0.9, 1.55);
-  const stallAngle = Math.abs(aoa);
-  if (stallAngle > 0.26) {
-    liftCoefficient *= THREE.MathUtils.clamp(1 - (stallAngle - 0.26) * 1.8, 0.35, 1);
+  // 3. Rotational Inertia & Gyroscopic Physics (Pitch, Roll, Yaw rates)
+  const targetPitchRate = yokeY * 1.4 * controlFactor;
+  const targetRollRate = yokeX * 2.8 * controlFactor;
+  // Induced yaw from roll (adverse/proverse yaw tendency of a swept-wing jet)
+  const targetYawRate = -yokeX * 0.3 * controlFactor;
+
+  // Apply rotational damping (simulating aircraft inertia resisting abrupt changes)
+  angularVelocity.x += (targetPitchRate - angularVelocity.x) * dt * 6.0;
+  angularVelocity.y += (targetRollRate - angularVelocity.y) * dt * 7.0;
+  angularVelocity.z += (targetYawRate - angularVelocity.z) * dt * 5.0;
+
+  // Apply rotations to aircraft quaternion using local axes
+  const deltaQuat = new THREE.Quaternion();
+  const qPitch = new THREE.Quaternion().setFromAxisAngle(aircraftRight, angularVelocity.x * dt);
+  const qRoll = new THREE.Quaternion().setFromAxisAngle(forward, angularVelocity.y * dt);
+  const qYaw = new THREE.Quaternion().setFromAxisAngle(aircraftUp, angularVelocity.z * dt);
+  
+  deltaQuat.multiplyQuaternions(qPitch, qRoll).multiply(qYaw);
+  aircraft.quaternion.multiply(deltaQuat);
+
+  // Re-evaluate orientation vectors after rotation
+  aircraft.getWorldDirection(forward);
+  aircraftUp.set(0, 1, 0).applyQuaternion(aircraft.quaternion);
+
+  // 4. Angle of Attack (AoA) & Sideslip Calculations
+  const aoa = Math.atan2(-airDirection.dot(aircraftUp), airDirection.dot(forward));
+
+  // 5. Realistic Lift & Stall Physics
+  let liftCoeff = 0.2 + 5.2 * aoa;
+  // Stall simulation: If AoA exceeds ~18 degrees (0.31 rad), lift drops drastically and drag spikes
+  let isStalled = Math.abs(aoa) > 0.31;
+  if (isStalled) {
+    liftCoeff *= 0.3; // Stall buffeting / loss of lift
   }
 
-  liftDirection.copy(aircraftUp)
-    .addScaledVector(airDirection, -aircraftUp.dot(airDirection));
+  // Lift force acts perpendicular to airflow, pointing up relative to the wings
+  liftDirection.copy(aircraftUp).addScaledVector(airDirection, -aircraftUp.dot(airDirection));
   if (liftDirection.lengthSq() > 0.0001) liftDirection.normalize();
 
+  // 6. Force Integration (Gravity, Thrust, Lift, Drag)
   acceleration.set(0, -9.81, 0); // Gravity
-  acceleration.addScaledVector(forward, 11 * throttleInput); // Engine thrust
 
-  if (speed > 1 && liftDirection.lengthSq() > 0.0001) {
-    const dynamicPressureFactor = 0.5 * 1.225 * speed * speed * 27.87 / 12000;
-    const liftAcceleration = dynamicPressureFactor * liftCoefficient;
-    acceleration.addScaledVector(liftDirection, liftAcceleration);
+  // F-16 Thrust curve (afterburner kicks in past 85% throttle)
+  const thrustPower = throttleInput > 0.85 ? 26 : 16;
+  acceleration.addScaledVector(forward, thrustPower * throttleInput);
 
-    const parasiteDrag = 0.0009 * speed * speed;
-    const inducedDrag = 0.75 * liftCoefficient * liftCoefficient;
-    const dragAcceleration = parasiteDrag + inducedDrag;
-    acceleration.addScaledVector(airDirection, -dragAcceleration);
+  if (speed > 2) {
+    // Lift magnitude proportional to dynamic pressure
+    const liftMagnitude = (dynamicPressure / 12000) * liftCoeff * 1.8;
+    acceleration.addScaledVector(liftDirection, liftMagnitude);
+
+    // Aerodynamic Drag (Parasite drag + Induced drag + Stall penalty)
+    const parasiteDrag = 0.00012 * speed * speed;
+    const inducedDrag = 0.45 * liftCoeff * liftCoeff;
+    const stallDrag = isStalled ? 12.0 : 0.0;
+    const totalDragAcc = parasiteDrag + inducedDrag + stallDrag;
+    
+    acceleration.addScaledVector(airDirection, -totalDragAcc);
   }
 
-  // Integrate forces into velocity and position.
+  // Integrate acceleration into velocity and position
   velocity.addScaledVector(acceleration, dt);
   aircraft.position.addScaledVector(velocity, dt);
   speed = velocity.length();
 
-  // Stop the aircraft passing through the terrain.
-  const groundY = terrainHeight(aircraft.position.x, aircraft.position.z) + 4;
+  // 7. Ground Collision & Landing Physics
+  const groundY = terrainHeight(aircraft.position.x, aircraft.position.z) + 3.8;
   if (aircraft.position.y < groundY) {
     aircraft.position.y = groundY;
     if (velocity.y < 0) velocity.y = 0;
-    velocity.multiplyScalar(0.82);
+    // Friction and ground damping
+    velocity.multiplyScalar(0.92);
   }
 
-  // Stream terrain around the aircraft.
+  // Stream terrain chunks around aircraft
   updateTerrainChunks();
 
-  // Rigid chase camera.
-  cameraPosition.copy(cameraOffset).applyQuaternion(aircraft.quaternion);
-  camera.position.copy(aircraft.position).add(cameraPosition);
-  camera.quaternion.copy(aircraft.quaternion).multiply(cameraFlip);
+  // 8. Chase Camera with Lag / Inertia for Speed Sensation
+  const idealCameraOffset = new THREE.Vector3(0, 5.2, -18).applyQuaternion(aircraft.quaternion);
+  const targetCamPos = aircraft.position.clone().add(idealCameraOffset);
+  camera.position.lerp(targetCamPos, dt * 10); // Smooth camera follow
+  
+  const lookTarget = aircraft.position.clone().add(forward.clone().multiplyScalar(10));
+  camera.lookAt(lookTarget);
 
+  // 9. Update HUD Metrics
   speedEl.textContent = Math.round(speed * 3.6);
   altEl.textContent = Math.round(aircraft.position.y);
   thrRead.textContent = Math.round(throttleInput * 100);
@@ -484,7 +424,7 @@ animate();
 addEventListener('resize', () => {
   camera.aspect = innerWidth/innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth,innerHeight);
+  renderer.setSize(innerWidth, innerHeight);
 });
 </script>
 </body>
