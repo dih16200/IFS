@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#101722">
-<title>IFS — F-16 Advanced Physics</title>
+<title>IFS — F-16 Stable Physics</title>
 <style>
 :root { color-scheme: dark; --panel:rgba(10,17,27,.78); --line:rgba(255,255,255,.2); --accent:#e23b3b; }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -43,7 +43,7 @@ canvas { display:block; width:100%; height:100%; }
       <div class="metric"><small>THR</small><strong><span id="thrRead">0</span><small>%</small></strong></div>
     </div>
   </div>
-  <div id="hint" class="panel">Advanced Aerodynamics & Inertia Enabled</div>
+  <div id="hint" class="panel">Stable Flight Physics Active</div>
   <div id="controls">
     <div id="yokeWrap" aria-label="Flight yoke">
       <div id="yoke"></div><div id="yokeLabel">Y O K E</div>
@@ -256,7 +256,7 @@ loader.load('./F-16.glb', (gltf) => {
   model.position.sub(center);
   model.scale.setScalar(12 / Math.max(size.x, size.y, size.z));
   aircraft.add(model);
-  statusEl.textContent = 'F-16 loaded · Advanced Physics Active';
+  statusEl.textContent = 'F-16 loaded · Stable Flight Active';
 }, undefined, (err) => {
   statusEl.textContent = 'F-16.glb missing — Place file in directory';
 });
@@ -265,10 +265,9 @@ aircraft.position.set(0, 45, 0);
 aircraft.rotation.x = -0.07;
 updateTerrainChunks();
 
-// ADVANCED FLIGHT PHYSICS STATE VARIABLES
-let velocity = new THREE.Vector3(0, 0, 110); // Initial forward speed (~400 km/h)
+// FLIGHT VARIABLES
+let velocity = new THREE.Vector3(0, 0, 110); 
 let speed = velocity.length();
-let angularVelocity = new THREE.Vector3(); // Pitch, roll, yaw rates with rotational inertia
 
 let throttleInput = Number(throttle.value)/100;
 let yokeX = 0;
@@ -277,7 +276,6 @@ let yokeY = 0;
 const clock = new THREE.Clock();
 const forward = new THREE.Vector3();
 const aircraftUp = new THREE.Vector3();
-const aircraftRight = new THREE.Vector3();
 const airDirection = new THREE.Vector3();
 const liftDirection = new THREE.Vector3();
 const acceleration = new THREE.Vector3();
@@ -308,110 +306,78 @@ throttle.addEventListener('input', () => {
   throttleValue.textContent = `${throttle.value}%`;
 });
 
-// MAIN SIMULATION LOOP WITH RIGOROUS FLIGHT PHYSICS
+// STABLE SIMULATION LOOP
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.04);
 
-  // 1. Extract Orientation Vectors
   aircraft.getWorldDirection(forward);
   aircraftUp.set(0, 1, 0).applyQuaternion(aircraft.quaternion);
-  aircraftRight.set(1, 0, 0).applyQuaternion(aircraft.quaternion);
 
   speed = velocity.length();
   airDirection.copy(speed > 0.5 ? velocity : forward).normalize();
 
-  // 2. Aerodynamic Pressures & Control Authority
-  // Dynamic pressure q = 0.5 * rho * V^2. Control surfaces scale quadratically with airspeed.
-  const dynamicPressure = 0.5 * 1.225 * speed * speed;
-  const controlFactor = THREE.MathUtils.clamp(speed / 60, 0.1, 1.5);
+  // Control responsiveness based on speed
+  const controlFactor = THREE.MathUtils.clamp(speed / 50, 0.2, 1.2);
 
-  // 3. Rotational Inertia & Gyroscopic Physics (Pitch, Roll, Yaw rates)
-  const targetPitchRate = yokeY * 1.4 * controlFactor;
-  const targetRollRate = yokeX * 2.8 * controlFactor;
-  // Induced yaw from roll (adverse/proverse yaw tendency of a swept-wing jet)
-  const targetYawRate = -yokeX * 0.3 * controlFactor;
+  // STABLE LOCAL ROTATIONS (Prevents spinner/gimbal lock bug)
+  const pitchRate = yokeY * 1.5 * controlFactor;
+  const rollRate = yokeX * 2.5 * controlFactor;
+  const yawRate = -yokeX * 0.2 * controlFactor;
 
-  // Apply rotational damping (simulating aircraft inertia resisting abrupt changes)
-  angularVelocity.x += (targetPitchRate - angularVelocity.x) * dt * 6.0;
-  angularVelocity.y += (targetRollRate - angularVelocity.y) * dt * 7.0;
-  angularVelocity.z += (targetYawRate - angularVelocity.z) * dt * 5.0;
+  aircraft.rotateX(pitchRate * dt);
+  aircraft.rotateZ(rollRate * dt);
+  aircraft.rotateY(yawRate * dt);
 
-  // Apply rotations to aircraft quaternion using local axes
-  const deltaQuat = new THREE.Quaternion();
-  const qPitch = new THREE.Quaternion().setFromAxisAngle(aircraftRight, angularVelocity.x * dt);
-  const qRoll = new THREE.Quaternion().setFromAxisAngle(forward, angularVelocity.y * dt);
-  const qYaw = new THREE.Quaternion().setFromAxisAngle(aircraftUp, angularVelocity.z * dt);
-  
-  deltaQuat.multiplyQuaternions(qPitch, qRoll).multiply(qYaw);
-  aircraft.quaternion.multiply(deltaQuat);
-
-  // Re-evaluate orientation vectors after rotation
+  // Refresh directions after rotation
   aircraft.getWorldDirection(forward);
   aircraftUp.set(0, 1, 0).applyQuaternion(aircraft.quaternion);
 
-  // 4. Angle of Attack (AoA) & Sideslip Calculations
+  // Angle of Attack (AoA)
   const aoa = Math.atan2(-airDirection.dot(aircraftUp), airDirection.dot(forward));
 
-  // 5. Realistic Lift & Stall Physics
-  let liftCoeff = 0.2 + 5.2 * aoa;
-  // Stall simulation: If AoA exceeds ~18 degrees (0.31 rad), lift drops drastically and drag spikes
-  let isStalled = Math.abs(aoa) > 0.31;
-  if (isStalled) {
-    liftCoeff *= 0.3; // Stall buffeting / loss of lift
-  }
+  // Lift & Drag Physics
+  let liftCoeff = 0.2 + 4.5 * aoa;
+  if (Math.abs(aoa) > 0.35) liftCoeff *= 0.2; // Stall penalty
 
-  // Lift force acts perpendicular to airflow, pointing up relative to the wings
-  liftDirection.copy(aircraftUp).addScaledVector(airDirection, -aircraftUp.dot(airDirection));
-  if (liftDirection.lengthSq() > 0.0001) liftDirection.normalize();
+  // Correct lift direction pointing up relative to the wings and airflow
+  liftDirection.copy(aircraftUp).subScaledVector(airDirection, aircraftUp.dot(airDirection)).normalize();
 
-  // 6. Force Integration (Gravity, Thrust, Lift, Drag)
-  acceleration.set(0, -9.81, 0); // Gravity
-
-  // F-16 Thrust curve (afterburner kicks in past 85% throttle)
-  const thrustPower = throttleInput > 0.85 ? 26 : 16;
-  acceleration.addScaledVector(forward, thrustPower * throttleInput);
+  // Forces: Gravity + Thrust + Lift + Drag
+  acceleration.set(0, -9.81, 0);
+  acceleration.addScaledVector(forward, 18 * throttleInput);
 
   if (speed > 2) {
-    // Lift magnitude proportional to dynamic pressure
-    const liftMagnitude = (dynamicPressure / 12000) * liftCoeff * 1.8;
+    const dynamicPressure = 0.5 * 1.225 * speed * speed;
+    const liftMagnitude = (dynamicPressure / 10000) * liftCoeff * 1.5;
     acceleration.addScaledVector(liftDirection, liftMagnitude);
 
-    // Aerodynamic Drag (Parasite drag + Induced drag + Stall penalty)
-    const parasiteDrag = 0.00012 * speed * speed;
-    const inducedDrag = 0.45 * liftCoeff * liftCoeff;
-    const stallDrag = isStalled ? 12.0 : 0.0;
-    const totalDragAcc = parasiteDrag + inducedDrag + stallDrag;
-    
-    acceleration.addScaledVector(airDirection, -totalDragAcc);
+    const drag = (0.0001 + 0.3 * liftCoeff * liftCoeff) * speed * speed;
+    acceleration.addScaledVector(airDirection, -drag);
   }
 
-  // Integrate acceleration into velocity and position
+  // Update velocity and position
   velocity.addScaledVector(acceleration, dt);
   aircraft.position.addScaledVector(velocity, dt);
   speed = velocity.length();
 
-  // 7. Ground Collision & Landing Physics
+  // Ground Collision
   const groundY = terrainHeight(aircraft.position.x, aircraft.position.z) + 3.8;
   if (aircraft.position.y < groundY) {
     aircraft.position.y = groundY;
     if (velocity.y < 0) velocity.y = 0;
-    // Friction and ground damping
-    velocity.multiplyScalar(0.92);
+    velocity.multiplyScalar(0.9);
   }
 
-  // Stream terrain chunks around aircraft
   updateTerrainChunks();
 
-  // 8. Chase Camera with Lag / Inertia for Speed Sensation
+  // Chase Camera
   const idealCameraOffset = new THREE.Vector3(0, 5.2, -18).applyQuaternion(aircraft.quaternion);
   const targetCamPos = aircraft.position.clone().add(idealCameraOffset);
-  camera.position.lerp(targetCamPos, dt * 10); // Smooth camera follow
-  
-  const lookTarget = aircraft.position.clone().add(forward.clone().multiplyScalar(10));
-  camera.lookAt(lookTarget);
+  camera.position.lerp(targetCamPos, dt * 10);
+  camera.lookAt(aircraft.position.clone().add(forward.clone().multiplyScalar(10)));
 
-  // 9. Update HUD Metrics
+  // HUD
   speedEl.textContent = Math.round(speed * 3.6);
   altEl.textContent = Math.round(aircraft.position.y);
   thrRead.textContent = Math.round(throttleInput * 100);
